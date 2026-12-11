@@ -36,4 +36,4 @@ Khởi tạo schema trên Neon trước, rồi đặt `ConnectionStrings__Ledger
 fly deploy -a <ten-app-fly> -c fly.toml
 ```
 
-Fly kiểm tra `/health/ready` khi cập nhật API. Frontend trên Netlify dùng origin HTTPS của app Fly.io để gọi API.
+Fly kiểm tra `/health/ready` khi cập nhật API. Frontend trên Netlify dùng origin HTTPS của app Fly.io để gọi API. `fly.toml` đặt `ReverseProxy__TerminatesHttps=true` vì Fly Proxy kết thúc TLS và cấu hình `force_https` chuyển hướng HTTP công khai sang HTTPS.

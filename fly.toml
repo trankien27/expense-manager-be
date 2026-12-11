@@ -9,6 +9,9 @@ primary_region = 'iad'
 [build]
   dockerfile = 'Dockerfile'
 
+[env]
+  ReverseProxy__TerminatesHttps = "true"
+
 [http_service]
   internal_port = 8080
   force_https = true

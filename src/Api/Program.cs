@@ -76,6 +76,16 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddAuthorization();
 var app = builder.Build();
 
+// Fly Proxy terminates HTTPS before forwarding requests to Kestrel.
+if (secureCookies && app.Configuration.GetValue<bool>("ReverseProxy:TerminatesHttps"))
+{
+    app.Use((context, next) =>
+    {
+        context.Request.Scheme = "https";
+        return next(context);
+    });
+}
+
 app.UseExceptionHandler(handler => handler.Run(context => ApiResponses.Error(
     500, "server_error", "Có lỗi khi xử lý. Vui lòng thử lại.").ExecuteAsync(context)));
 app.UseStatusCodePages(context => ApiResponses.Error(context.HttpContext.Response.StatusCode,
