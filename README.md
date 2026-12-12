@@ -16,6 +16,14 @@ psql "$env:NEON_DATABASE_URL" -v ON_ERROR_STOP=1 -f database/001_initial_schema.
 
 Script khởi tạo dùng một transaction và được chạy một lần trên database trống. Khi thay đổi schema, thêm script SQL theo thứ tự và đồng bộ ánh xạ EF Core trong `src/Infrastructure/LedgerDb.cs`.
 
+Để bật phiên mobile tự làm mới, chạy [script 002](database/002_mobile_refresh_tokens.sql) **một lần sau script 001 và trước khi deploy backend mới**, kể cả khi vừa tạo database trống:
+
+```powershell
+psql "$env:NEON_DATABASE_URL" -v ON_ERROR_STOP=1 -f database/002_mobile_refresh_tokens.sql
+```
+
+Script tạo bảng chứa bản băm của refresh token. `POST /api/v1/auth/mobile/login` cấp cookie và token; `refresh` xoay token một lần dùng; `logout` thu hồi chuỗi token của thiết bị. Cookie web và các API web hiện có vẫn dùng như trước. Token mobile hết hạn sau 90 ngày không sử dụng.
+
 ## Chạy cục bộ
 
 Cần .NET 10 SDK và database PostgreSQL đã khởi tạo. Đặt biến `ConnectionStrings__Ledger` bằng chuỗi kết nối của môi trường phát triển. Chạy các lệnh sau từ thư mục gốc repo backend.

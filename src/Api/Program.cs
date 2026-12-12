@@ -133,6 +133,7 @@ app.MapGet("/health/ready", async (LedgerDb db, CancellationToken ct) =>
             SELECT (to_regclass('public.users') IS NOT NULL
                 AND to_regclass('public.funds') IS NOT NULL
                 AND to_regclass('public.transactions') IS NOT NULL
+                AND to_regclass('public.mobile_refresh_tokens') IS NOT NULL
                 AND to_regclass('public.data_protection_keys') IS NOT NULL) AS "Value"
             """).SingleAsync(ct);
         return schemaReady ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503);
@@ -144,6 +145,7 @@ app.MapGet("/health/ready", async (LedgerDb db, CancellationToken ct) =>
 });
 var api = app.MapGroup("/api/v1");
 api.MapAuth();
+api.MapMobileAuth();
 api.MapFunds();
 api.MapLedger();
 app.Run();

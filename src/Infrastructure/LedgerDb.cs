@@ -11,6 +11,17 @@ public sealed class LedgerUser : IdentityUser<Guid>
     public string DisplayName { get; set; } = "";
 }
 
+public sealed class MobileRefreshToken
+{
+    public Guid Id { get; set; }
+    public Guid FamilyId { get; set; }
+    public Guid UserId { get; set; }
+    public string TokenHash { get; set; } = "";
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 public sealed class LedgerDb(DbContextOptions<LedgerDb> options)
     : IdentityDbContext<LedgerUser, IdentityRole<Guid>, Guid>(options), IDataProtectionKeyContext
 {
@@ -22,12 +33,23 @@ public sealed class LedgerDb(DbContextOptions<LedgerDb> options)
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<TransactionCreation> Creations => Set<TransactionCreation>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+    public DbSet<MobileRefreshToken> MobileRefreshTokens => Set<MobileRefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
         base.OnModelCreating(model);
         model.Entity<LedgerUser>().ToTable("users").Property(user => user.DisplayName).HasMaxLength(100);
         model.Entity<DataProtectionKey>().ToTable("data_protection_keys");
+        model.Entity<MobileRefreshToken>(token =>
+        {
+            token.ToTable("mobile_refresh_tokens");
+            token.HasKey(row => row.Id);
+            token.HasIndex(row => row.TokenHash).IsUnique();
+            token.HasIndex(row => row.FamilyId);
+            token.HasIndex(row => row.UserId);
+            token.Property(row => row.TokenHash).HasMaxLength(64);
+            token.HasOne<LedgerUser>().WithMany().HasForeignKey(row => row.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
         model.Entity<Fund>(fund =>
         {
             fund.ToTable("funds");
