@@ -72,10 +72,40 @@ internal static class FundEndpoints
 
     private static IEnumerable<Category> DefaultCategories(Guid fundId)
     {
-        string[] expenses = ["Ăn uống", "Mua sắm", "Di chuyển", "Nhà cửa", "Hóa đơn", "Sức khỏe", "Giải trí", "Chi khác"];
-        string[] incomes = ["Lương", "Thưởng", "Thu khác"];
-        return expenses.Select(name => new Category { FundId = fundId, Name = name, Kind = "expense" })
-            .Concat(incomes.Select(name => new Category { FundId = fundId, Name = name, Kind = "income" }));
+        (string Parent, string[] Children)[] expenses =
+        [
+            ("Ăn uống", ["Đi chợ", "Cà phê"]),
+            ("Hóa đơn", ["Điện nước", "Điện thoại", "Internet"]),
+            ("Nhà cửa", ["Sửa chữa", "Đồ gia dụng"]),
+            ("Di chuyển", ["Xăng xe", "Gửi xe"]),
+            ("Mua sắm", ["Trang phục"]),
+            ("Sức khỏe", ["Thuốc", "Bảo hiểm"]),
+            ("Gia đình", ["Con cái", "Quà tặng"]),
+            ("Học tập", []),
+            ("Giải trí", ["Vui chơi", "Du lịch"]),
+            ("Chi khác", []),
+        ];
+        (string Parent, string[] Children)[] incomes =
+        [
+            ("Lương", []),
+            ("Thưởng", []),
+            ("Thu khác", ["Kinh doanh", "Hoàn tiền"]),
+        ];
+
+        var list = new List<Category>();
+        void AddGroups(IEnumerable<(string Parent, string[] Children)> groups, string kind)
+        {
+            foreach (var (parentName, children) in groups)
+            {
+                var parent = new Category { FundId = fundId, Name = parentName, Kind = kind };
+                list.Add(parent);
+                foreach (var childName in children)
+                    list.Add(new Category { FundId = fundId, ParentId = parent.Id, Name = childName, Kind = kind });
+            }
+        }
+        AddGroups(expenses, "expense");
+        AddGroups(incomes, "income");
+        return list;
     }
 
     private static async Task<IResult> ListAccounts(Guid fundId, HttpContext http, LedgerDb db, CancellationToken ct)
@@ -144,7 +174,7 @@ internal static class FundEndpoints
         if (await db.FundRole(fundId, http.UserId(), ct) is null)
             return Missing();
         return Results.Ok(await db.Categories.Where(row => row.FundId == fundId)
-            .OrderBy(row => row.ArchivedAt.HasValue).ThenBy(row => row.Name).ToListAsync(ct));
+            .OrderBy(row => row.ArchivedAt.HasValue).ThenBy(row => row.ParentId.HasValue).ThenBy(row => row.Name).ToListAsync(ct));
     }
 
     private static async Task<IResult> CreateCategory(Guid fundId, CategoryInput input, HttpContext http, LedgerDb db, CancellationToken ct)
@@ -154,7 +184,13 @@ internal static class FundEndpoints
         await using var change = await db.LockFund(fundId, ct);
         if (CheckRole(await db.FundRole(fundId, http.UserId(), ct), ownerOnly: true) is { } denied)
             return denied;
-        var row = new Category { FundId = fundId, Name = input.Name!.Trim(), Kind = input.Kind! };
+        if (input.ParentId is { } parentId)
+        {
+            var parentError = await ValidateParentCategory(db, fundId, null, input.Kind!, parentId, null, ct);
+            if (parentError is not null)
+                return parentError;
+        }
+        var row = new Category { FundId = fundId, ParentId = input.ParentId, Name = input.Name!.Trim(), Kind = input.Kind! };
         if (await CategoryExists(db, row, row.Name, ct))
             return Error(409, "category_exists", "Danh mục này đã tồn tại.");
         db.Categories.Add(row);
@@ -175,13 +211,40 @@ internal static class FundEndpoints
         if (!LedgerRules.ValidName(name))
             return Invalid("Nhập tên danh mục dài tối đa 100 ký tự.");
         var archived = input.Archived ?? row.ArchivedAt.HasValue;
+        var nextParentId = input.ClearParent == true ? null : input.ParentId ?? row.ParentId;
+        if (nextParentId is { } parentId && nextParentId != row.ParentId)
+        {
+            var parentError = await ValidateParentCategory(db, fundId, row.Id, row.Kind, parentId, row.ParentId, ct);
+            if (parentError is not null)
+                return parentError;
+        }
         if (!archived && await CategoryExists(db, row, name, ct))
             return Error(409, "category_exists", "Danh mục này đã tồn tại.");
         row.Name = name;
+        row.ParentId = nextParentId;
         row.ArchivedAt = archived ? row.ArchivedAt ?? DateTimeOffset.UtcNow : null;
         await db.SaveChangesAsync(ct);
         await change.CommitAsync(ct);
         return Results.Ok(row);
+    }
+
+    private static async Task<IResult?> ValidateParentCategory(LedgerDb db, Guid fundId, Guid? categoryId, string kind,
+        Guid parentId, Guid? currentParentId, CancellationToken ct)
+    {
+        if (categoryId.HasValue && categoryId.Value == parentId)
+            return Invalid("Danh mục không thể thuộc chính nó.", "parentId");
+        var parent = await db.Categories.SingleOrDefaultAsync(row => row.FundId == fundId && row.Id == parentId, ct);
+        if (parent is null)
+            return Invalid("Nhóm chính không tồn tại trong quỹ.", "parentId");
+        if (parent.Kind != kind)
+            return Invalid("Nhóm chính phải cùng loại thu hoặc chi.", "parentId");
+        if (parent.ParentId.HasValue)
+            return Invalid("Chỉ hỗ trợ 2 cấp nhóm chính và mục con.", "parentId");
+        if (parent.ArchivedAt.HasValue && parentId != currentParentId)
+            return Invalid("Nhóm chính đã ngừng sử dụng.", "parentId");
+        if (categoryId.HasValue && await db.Categories.AnyAsync(other => other.FundId == fundId && other.ParentId == categoryId.Value, ct))
+            return Invalid("Nhóm này đang có mục con nên không thể chuyển thành mục con.", "parentId");
+        return null;
     }
 
     private static Task<bool> CategoryExists(LedgerDb db, Category row, string name, CancellationToken ct) =>
@@ -306,8 +369,8 @@ internal static class FundEndpoints
     private sealed record NameInput(string? Name);
     private sealed record AccountInput(string? Name, string? Kind, string? OpeningBalance, DateOnly OpeningOn);
     private sealed record AccountPatch(string? Name, string? OpeningBalance, DateOnly? OpeningOn, bool? Archived);
-    private sealed record CategoryInput(string? Name, string? Kind);
-    private sealed record CategoryPatch(string? Name, bool? Archived);
+    private sealed record CategoryInput(string? Name, string? Kind, Guid? ParentId = null);
+    private sealed record CategoryPatch(string? Name, bool? Archived, Guid? ParentId = null, bool? ClearParent = null);
     private sealed record RoleInput(string? Role);
     private sealed record InviteInput(string? Username, string? Role);
     private sealed record TokenInput(string? Token);

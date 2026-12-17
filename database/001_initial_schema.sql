@@ -103,12 +103,15 @@ CREATE TABLE funds (
 CREATE TABLE categories (
     "Id" uuid NOT NULL,
     "FundId" uuid NOT NULL,
+    "ParentId" uuid,
     "Name" character varying(100) NOT NULL,
     "Kind" text NOT NULL,
     "ArchivedAt" timestamp with time zone,
     CONSTRAINT "PK_categories" PRIMARY KEY ("Id"),
     CONSTRAINT "AK_categories_FundId_Id" UNIQUE ("FundId", "Id"),
     CONSTRAINT ck_category_kind CHECK ("Kind" IN ('income', 'expense')),
+    CONSTRAINT ck_category_parent_not_self CHECK ("ParentId" IS NULL OR "ParentId" <> "Id"),
+    CONSTRAINT "FK_categories_categories_FundId_ParentId" FOREIGN KEY ("FundId", "ParentId") REFERENCES categories ("FundId", "Id") ON DELETE RESTRICT,
     CONSTRAINT "FK_categories_funds_FundId" FOREIGN KEY ("FundId") REFERENCES funds ("Id") ON DELETE CASCADE
 );
 
@@ -216,6 +219,9 @@ CREATE INDEX "IX_AspNetUserRoles_RoleId" ON "AspNetUserRoles" ("RoleId");
 
 
 CREATE UNIQUE INDEX "IX_categories_FundId_Kind_Name" ON categories ("FundId", "Kind", "Name") WHERE "ArchivedAt" IS NULL;
+
+
+CREATE INDEX "IX_categories_FundId_ParentId" ON categories ("FundId", "ParentId");
 
 
 CREATE INDEX "IX_fund_invitations_CreatedBy" ON fund_invitations ("CreatedBy");

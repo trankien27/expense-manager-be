@@ -82,11 +82,18 @@ public sealed class LedgerDb(DbContextOptions<LedgerDb> options)
         });
         model.Entity<Category>(category =>
         {
-            category.ToTable("categories", table => table.HasCheckConstraint("ck_category_kind", "\"Kind\" IN ('income', 'expense')"));
+            category.ToTable("categories", table =>
+            {
+                table.HasCheckConstraint("ck_category_kind", "\"Kind\" IN ('income', 'expense')");
+                table.HasCheckConstraint("ck_category_parent_not_self", "\"ParentId\" IS NULL OR \"ParentId\" <> \"Id\"");
+            });
             category.HasAlternateKey(row => new { row.FundId, row.Id });
             category.HasIndex(row => new { row.FundId, row.Kind, row.Name }).IsUnique().HasFilter("\"ArchivedAt\" IS NULL");
+            category.HasIndex(row => new { row.FundId, row.ParentId });
             category.Property(row => row.Name).HasMaxLength(100);
             category.HasOne<Fund>().WithMany().HasForeignKey(row => row.FundId);
+            category.HasOne<Category>().WithMany().HasForeignKey(row => new { row.FundId, row.ParentId })
+                .HasPrincipalKey(row => new { row.FundId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         });
         model.Entity<Transaction>(transaction =>
         {

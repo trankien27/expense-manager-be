@@ -44,6 +44,7 @@ public sealed class Category
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid FundId { get; set; }
+    public Guid? ParentId { get; set; }
     public required string Name { get; set; }
     public required string Kind { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }

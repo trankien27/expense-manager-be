@@ -32,7 +32,7 @@ internal static class LedgerEndpoints
         && first.Year is >= 1900 and <= 9998;
 
     private static async Task<IResult> ListTransactions(Guid fundId, string? month, string? kind, Guid? accountId,
-        Guid? categoryId, string? cursor, HttpContext http, LedgerDb db, CancellationToken ct)
+        Guid? categoryId, bool? includeChildren, string? cursor, HttpContext http, LedgerDb db, CancellationToken ct)
     {
         if (await db.FundRole(fundId, http.UserId(), ct) is null)
             return Missing();
@@ -53,7 +53,22 @@ internal static class LedgerEndpoints
         if (accountId.HasValue)
             rows = rows.Where(row => row.AccountId == accountId || row.TargetAccountId == accountId);
         if (categoryId.HasValue)
-            rows = rows.Where(row => row.CategoryId == categoryId);
+        {
+            if (includeChildren == true)
+            {
+                var childIds = await db.Categories
+                    .Where(row => row.FundId == fundId && row.ParentId == categoryId.Value)
+                    .Select(row => row.Id)
+                    .ToListAsync(ct);
+                rows = childIds.Count > 0
+                    ? rows.Where(row => row.CategoryId == categoryId.Value || (row.CategoryId.HasValue && childIds.Contains(row.CategoryId.Value)))
+                    : rows.Where(row => row.CategoryId == categoryId.Value);
+            }
+            else
+            {
+                rows = rows.Where(row => row.CategoryId == categoryId.Value);
+            }
+        }
         if (cursor is not null)
         {
             var parts = cursor.Split('_', 2);
@@ -199,8 +214,9 @@ internal static class LedgerEndpoints
         var previousRows = active.Where(row => row.OccurredOn >= previous && row.OccurredOn < previousEnd);
         var previousTotals = await Totals(previousRows, ct);
         var previousBreakdown = await Expenses(previousRows, ct);
-        var categories = await db.Categories.Where(row => row.FundId == fundId).ToDictionaryAsync(row => row.Id, row => row.Name, ct);
-        string CategoryName(Guid? id) => id.HasValue ? categories.GetValueOrDefault(id.Value, "Không phân loại") : "Không phân loại";
+        var categories = await db.Categories.Where(row => row.FundId == fundId).ToDictionaryAsync(row => row.Id, ct);
+        string CategoryName(Guid? id) => id.HasValue && categories.TryGetValue(id.Value, out var cat) ? cat.Name : "Không phân loại";
+        Guid? CategoryParent(Guid? id) => id.HasValue && categories.TryGetValue(id.Value, out var cat) ? cat.ParentId : null;
         var currentAmounts = breakdown.ToDictionary(row => row.CategoryId ?? Guid.Empty, row => row.Amount);
         var previousAmounts = previousBreakdown.ToDictionary(row => row.CategoryId ?? Guid.Empty, row => row.Amount);
         var changes = currentAmounts.Keys.Union(previousAmounts.Keys).Select(key =>
@@ -215,7 +231,7 @@ internal static class LedgerEndpoints
         {
             month, totalIncome = Money(totals.Income), totalExpense = Money(totals.Expense),
             net = Money(totals.Income - totals.Expense),
-            expenseByCategory = breakdown.Select(row => new { row.CategoryId, name = CategoryName(row.CategoryId), amount = Money(row.Amount) }),
+            expenseByCategory = breakdown.Select(row => new { row.CategoryId, parentId = CategoryParent(row.CategoryId), name = CategoryName(row.CategoryId), amount = Money(row.Amount) }),
             comparison = new
             {
                 previousMonth = previous.ToString("yyyy-MM", CultureInfo.InvariantCulture), partialMonth = truncated,
