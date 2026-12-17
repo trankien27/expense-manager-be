@@ -15,6 +15,7 @@ internal static class FundEndpoints
         funds.MapGet("", ListFunds);
         funds.MapPost("", CreateFund);
         var fund = funds.MapGroup("/{fundId:guid}");
+        fund.MapPatch("", UpdateFund);
         fund.MapGet("/accounts", ListAccounts);
         fund.MapPost("/accounts", CreateAccount);
         fund.MapPatch("/accounts/{id:guid}", UpdateAccount);
@@ -51,6 +52,22 @@ internal static class FundEndpoints
         db.Categories.AddRange(DefaultCategories(fund.Id));
         await db.SaveChangesAsync(ct);
         return Results.Json(new FundPage(fund.Id, fund.Name, "owner"), statusCode: 201);
+    }
+
+    private static async Task<IResult> UpdateFund(Guid fundId, NameInput input, HttpContext http, LedgerDb db, CancellationToken ct)
+    {
+        if (!LedgerRules.ValidName(input.Name))
+            return Invalid("Nhập tên quỹ dài tối đa 100 ký tự.", "name");
+        await using var change = await db.LockFund(fundId, ct);
+        if (CheckRole(await db.FundRole(fundId, http.UserId(), ct), ownerOnly: true) is { } denied)
+            return denied;
+        var fund = await db.Funds.SingleOrDefaultAsync(row => row.Id == fundId, ct);
+        if (fund is null)
+            return Missing();
+        fund.Name = input.Name!.Trim();
+        await db.SaveChangesAsync(ct);
+        await change.CommitAsync(ct);
+        return Results.Ok(new FundPage(fund.Id, fund.Name, "owner"));
     }
 
     private static IEnumerable<Category> DefaultCategories(Guid fundId)
